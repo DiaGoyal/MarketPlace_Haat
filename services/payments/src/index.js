@@ -42,6 +42,9 @@ const Ledger = mongoose.model(
   )
 );
 
+Ledger.collection.createIndex({ orderId: 1, vendorId: 1, type: 1 }).catch(() => {});
+Ledger.collection.createIndex({ vendorId: 1, status: 1 }).catch(() => {});
+
 const Payout = mongoose.model(
   'Payout',
   new mongoose.Schema(

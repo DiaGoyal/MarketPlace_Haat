@@ -181,6 +181,25 @@ async function main() {
   const stillOwes = (await call('/payouts/me', { token: a.seller.token })).data;
   check('a negative balance is carried forward, not paid out', stillOwes.available === -900 && stillOwes.payouts.length === 1, [stillOwes.available, stillOwes.payouts.length]);
 
+  // ---------- 7. ratings, admin stock & customer logins ----------
+  console.log('\n7. Ratings, admin stock & customer logins');
+  const rateProd = await call(`/catalogue/products/${p1._id}/reviews`, {
+    method: 'POST', token: cust.token, body: { rating: 5, comment: 'Great test item' },
+  });
+  check('customer can rate a product (1-5 stars)', rateProd.status === 201 && rateProd.data.ratingAvg === 5, rateProd.data);
+
+  const rateStore = await call(`/catalogue/stores/${a.seller.user.id}/reviews`, {
+    method: 'POST', token: cust.token, body: { rating: 4, comment: 'Fast shipping' },
+  });
+  check('customer can rate a store (1-5 stars)', rateStore.status === 201 && rateStore.data.ratingAvg === 4, rateStore.data);
+
+  const adminUsers = await call('/auth/admin/users?role=customer', { token: admin.token });
+  check('admin can view logged-in customers', adminUsers.status === 200 && adminUsers.data.users.some((u) => u.email === cust.email && u.loginCount >= 1), adminUsers.status);
+  check('non-admin cannot view user logins (403)', (await call('/auth/admin/users', { token: cust.token })).status === 403);
+
+  const adminStock = await call(`/admin/products/${p1._id}`, { method: 'PATCH', token: admin.token, body: { stock: 25 } });
+  check('admin can update product stock', adminStock.status === 200 && adminStock.data.stock === 25, adminStock.data);
+
   // tidy up, so the test products and stores do not stay in the real shop
   for (const [s, p] of [[a, p1], [b, p2], [b, last]]) {
     await call('/catalogue/products/' + p._id, { method: 'DELETE', token: s.seller.token });

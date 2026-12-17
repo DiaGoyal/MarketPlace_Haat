@@ -99,6 +99,10 @@ const Processed = mongoose.model(
   new mongoose.Schema({ eventId: { type: String, unique: true } }, { timestamps: true })
 );
 
+// housekeeping: delivered outbox rows and old dedupe records expire on their own
+Outbox.collection.createIndex({ publishedAt: 1 }, { expireAfterSeconds: 7 * 24 * 3600 }).catch(() => {});
+Processed.collection.createIndex({ createdAt: 1 }, { expireAfterSeconds: 30 * 24 * 3600 }).catch(() => {});
+
 let channel = null;
 let rabbitUrl = null;
 

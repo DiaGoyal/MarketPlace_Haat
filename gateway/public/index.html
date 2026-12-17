@@ -3,22 +3,45 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Haat · one cart, many sellers</title>
+  <title>Haat | Handmade goods from independent sellers</title>
+  <meta name="description" content="Shop handmade textiles, pantry staples and everyday gadgets from independent sellers in one cart. Each seller ships their own parcel.">
+  <meta name="theme-color" content="#103238">
+  <meta property="og:title" content="Haat marketplace">
+  <meta property="og:description" content="One cart, many independent sellers.">
+  <meta property="og:image" content="/images/products/phulkari-dupatta.jpg">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23f2a900'/%3E%3Ctext x='16' y='23' font-size='21' font-weight='800' text-anchor='middle' fill='%23103238' font-family='sans-serif'%3Eh%3C/text%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700;800&family=DM+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700;800&family=DM+Sans:ital,wght@0,400;0,500;0,700;1,400&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header class="top">
     <div class="wrap bar">
-      <a class="brand" href="#/">haat</a>
-      <nav id="nav"></nav>
+      <a class="brand" href="#/">
+        <span class="brand-mark">h</span>
+        <span>haat</span>
+      </a>
+      <nav id="nav" aria-label="Main navigation"></nav>
     </div>
   </header>
   <main class="wrap" id="view"></main>
+  <footer class="site-footer">
+    <div class="wrap footer-inner">
+      <div>
+        <strong class="brand-foot">haat</strong>
+        <span class="muted"> A demo marketplace. No real payments are taken.</span>
+      </div>
+      <div class="footer-links">
+        <a href="#/">Shop</a>
+        <a href="#/stores">Stores</a>
+        <a href="#/cart">Cart</a>
+        <a href="#/login">Sign in</a>
+      </div>
+    </div>
+  </footer>
   <div id="modal" class="overlay" hidden></div>
-  <div id="toast" role="status"></div>
+  <div id="toast" role="status" aria-live="polite"></div>
   <script src="app.js"></script>
 </body>
 </html>

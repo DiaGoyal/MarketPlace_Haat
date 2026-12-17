@@ -20,8 +20,10 @@ payments.ledgerentries.deleteMany({ $or: [{ vendorName: t }, { orderId: { $in: o
 payments.payouts.deleteMany({ vendorName: t });
 orders.orders.deleteMany({ $or: [{ customerId: { $in: users } }, { 'subOrders.vendorName': t }] });
 catalogue.reservations.deleteMany({ orderId: { $in: orderIds } });
+catalogue.reviews.deleteMany({ userId: { $in: users } });
 catalogue.vendors.deleteMany({ storeName: t });
 catalogue.products.deleteMany({ storeName: t });
+auth.loginactivities.deleteMany({ email: /@test\.local$/ });
 auth.users.deleteMany({ email: /@test\.local$/ });
 
 print('done');

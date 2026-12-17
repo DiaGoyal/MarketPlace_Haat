@@ -1,35 +1,29 @@
-# Haat: multi-vendor marketplace
+# Haat — Multi-Vendor Marketplace
 
-Many independent sellers, one cart. A customer buys from several sellers in a single checkout, the order is split into one parcel per seller, the platform keeps a commission, and each seller is paid out after delivery.
+Many independent sellers, one unified cart. Customers can browse real product listings across verified stores, buy from multiple sellers in a single checkout, rate both stores and items with 1–5 star reviews, and track parcels live. Orders split automatically into one sub-order per seller, funds sit in escrow until delivery, and the admin runs idempotent payouts.
 
-The backend is a set of small Node.js services that talk to each other through RabbitMQ events. It is built to survive failures: if a service goes down, orders wait in the queue and finish when it comes back.
+The backend is built as independent Node.js microservices communicating over RabbitMQ topic events with an Outbox relay and idempotent consumers.
 
-<!--
-Add your screenshots here after you save them in a screenshots/ folder, for example:
-![Shop](screenshots/shop.png)
-![Seller dashboard](screenshots/seller-dashboard.png)
-![Admin health panel](screenshots/admin-health.png)
--->
+## Features
 
-## What it does
+### Customer
+- Modern storefront with hero showcase, live search, category chips, store filtering, sorting (including **Top rated ★**), and wishlist (`♥ Saved`)
+- Real local product photography served from the gateway
+- **Star ratings & reviews** on both **items** (product modal & order history) and **seller stores** (dedicated storefront pages `#/stores` and `#/store/:vendorId`)
+- Persistent cart per account (with automatic guest-to-customer cart merge on login), quantity controls, and working item removal
+- Multi-seller checkout with idempotency protection, live order progress stepper (`Placed → Packing → Shipped → Delivered`), and parcel returns
 
-**Customer**
-- Browse products with live search, sorting, categories and a saved list
-- One cart across many sellers, one checkout
-- Order page that updates by itself: Placed, Packing, Shipped, Delivered
-- Return a delivered item and get a refund
+### Seller
+- Store onboarding with KYC document details and admin verification
+- Live earnings dashboard (`Held`, `Ready for payout`, `Paid`) with a 7-day bar chart and store star ratings/reviews
+- Order fulfilment workflow (`Ship` with inline tracking number, `Deliver`, `Cancel`)
+- Full product management (create, edit title/price/stock/category/image with preset image gallery, hide/show)
 
-**Seller**
-- Apply with store details, wait for admin approval
-- Manage products, stock and images
-- Fulfil orders (ship, deliver, cancel)
-- Earnings split into *held*, *ready for payout* and *paid*, with a 7 day chart
-
-**Admin**
-- Approve or suspend sellers, set a commission % per seller, delete suspended stores
-- Platform numbers: sales, commission, refunds, money held in escrow
-- Run settlement: every seller is paid sales minus commission minus refunds
-- Live system health panel: which services are up and how many events are waiting in each queue
+### Admin
+- **Stock & Inventory Access**: View all products across every seller, filter by low/out-of-stock or hidden status, update stock counts directly, and toggle product visibility
+- **Customer & Login Activity**: View all registered customers and sellers, see **login count**, **last login timestamp**, total orders, spend, a live **Recent Login Activity** feed, and suspend/activate accounts
+- **Seller Approvals & Commissions**: Approve or suspend stores, set per-seller commission percentages, view store ratings, and delete suspended stores
+- **Platform Analytics, Orders & Settlement**: 7-day gross sales chart, all-orders monitor, idempotent payout settlement (`Run payouts now`), and live **System Health** + RabbitMQ queue depths
 
 ## Architecture
 
@@ -48,97 +42,60 @@ flowchart LR
   Notifications <--> MQ
 ```
 
-| Service | Own database | Responsibility |
+| Service | Database | Responsibility |
 |---|---|---|
-| gateway | none | serves the site, checks the JWT, rate limit, correlation id, forwards requests |
-| auth | auth_db | register, login, roles (customer, vendor, admin) |
-| catalogue | catalogue_db | vendor onboarding and approval, products, search, stock reservation |
-| orders | orders_db | checkout, idempotency key, per-seller sub-orders, fulfilment, returns |
-| payments | payments_db | payment capture, commission split, escrow ledger, payouts |
-| notifications | notifications_db | turns events into alerts (email is logged to the console) |
+| `gateway` | — | Serves SPA & product images, JWT auth check, rate limit, correlation ID, proxies `/api/*` |
+| `auth` | `auth_db` | Register, login, login activity tracking, roles (`customer`, `vendor`, `admin`), admin user management |
+| `catalogue` | `catalogue_db` | Vendor onboarding/approval, products, stock reservations, admin stock control, store & product star ratings/reviews |
+| `orders` | `orders_db` | Checkout, `Idempotency-Key`, per-seller sub-orders, fulfilment, returns |
+| `payments` | `payments_db` | Payment capture, commission split, escrow ledger, idempotent payouts |
+| `notifications` | `notifications_db` | Event-driven alerts for customers and sellers |
 
-No service reads another service's database. They exchange events on a RabbitMQ topic exchange, plus one small internal HTTP call (orders asks catalogue for real prices).
+## Quick Start (Docker)
 
-## How an order works (saga)
+Prerequisites: Docker & Docker Compose.
 
-```mermaid
-sequenceDiagram
-  participant C as Customer
-  participant O as Orders
-  participant P as Payments
-  participant K as Catalogue
-  C->>O: POST /api/orders (Idempotency-Key)
-  O-->>P: order.created
-  P-->>K: payment.succeeded
-  P-->>O: payment.succeeded
-  K-->>O: stock.reserved (order confirmed)
-  K-->>P: stock.failed (refund the customer)
-```
+1. Copy the example environment file (and update `JWT_SECRET` & `ADMIN_PASSWORD` for production):
+   ```bash
+   cp .env.example .env
+   ```
+2. Build and start all services:
+   ```bash
+   docker compose up -d --build
+   ```
+3. Open **http://localhost:8080** (wait ~30 seconds on first boot for MongoDB & RabbitMQ).
+   - RabbitMQ Management UI: **http://localhost:15672** (`guest` / `guest`)
 
-- If the card is declined, the order is marked failed and no stock is taken.
-- If stock runs out after payment, the payments service refunds automatically (compensating action) and the order is cancelled.
-
-## Design decisions
-
-- **Idempotency key** on `POST /api/orders` with a unique index on customer + key, so a double click or a retry never creates two orders.
-- **Outbox pattern**: each service saves events in its own `outboxevents` collection first, and a relay publishes them. A broker outage does not lose events.
-- **Idempotent consumers**: handled event ids are stored (`processedevents`), so duplicate or replayed events are skipped. Payment handling can also resume safely after a crash.
-- **Escrow ledger**: a sale is *held* until delivery, then *available*, then *paid*.
-- **Payout maths**: `net = sales - commission - refunds + commission returned on refunds`. If a seller owes more than they earned, the balance carries to the next run. Running payouts twice never pays twice.
-- **Commission is stored per order**, so changing a seller's commission only affects new orders.
-- **Prices come from the server** at checkout, never from the browser.
-
-## Tech stack
-
-Node.js, Express, MongoDB (Mongoose), RabbitMQ (amqplib), JWT, bcrypt, Docker Compose. Frontend: plain JavaScript single-page app, no build step.
-
-## Run it
-
-You only need Docker.
-
-```bash
-docker compose up -d --build
-```
-
-Open http://localhost:8080 and wait about 30 seconds on the first start. RabbitMQ dashboard: http://localhost:15672 (guest / guest).
-
-**Demo logins** (for local use only, change `.env` before putting this anywhere public):
+### Demo Accounts
+After logging in as Admin and clicking **Load demo data** on the Admin page (which seeds 3 verified stores, 12 products with real photos, and sample store/product ratings):
 
 | Role | Email | Password |
 |---|---|---|
-| Admin | admin@haat.local | admin123 |
-| Customer | customer@haat.demo | demo123 |
-| Sellers | seller1@haat.demo, seller2@haat.demo, seller3@haat.demo | demo123 |
+| Admin | `admin@haat.local` | `admin123` |
+| Customer | `customer@haat.demo` | `demo123` |
+| Sellers | `seller1@haat.demo`, `seller2@haat.demo`, `seller3@haat.demo` | `demo123` |
 
-The customer and seller accounts appear after the admin clicks **Load demo data** on the Admin page.
+One-click demo login buttons are also available on the Login page.
 
-**A 2 minute demo**
-1. Log in as admin, click **Load demo data**, log out.
-2. Log in as the customer, add products from two different sellers, pay.
-3. Watch **My orders** update. Log in as a seller, mark the order shipped, then delivered.
-4. As admin, click **Run payouts now**.
-5. Resilience: run `docker compose stop payments`, place an order, watch the queue grow in the admin health panel, then run `docker compose start payments` and watch it finish.
+## Automated End-to-End Tests
 
-## Automated test
-
-With the project running:
+With the stack running:
 
 ```bash
 docker compose --profile test run --rm tests
 ```
 
-It creates its own sellers and customers and checks: order splitting, idempotency, declined card, two people buying the last item (saga and refund), shipping rules, permissions, commission maths, payouts (and no double payout) and a return after payout. Every check prints PASS or FAIL. To clean up after a crashed run:
+This tests order splitting across sellers, idempotency keys, declined payments, stock contention (saga compensation & automatic refund), fulfilment transitions, authorization checks, commission math, idempotent payouts, and post-payout returns.
+
+To clean up leftover test data after an interrupted run:
 
 ```bash
 docker compose exec -T mongo mongosh --quiet < scripts/clean-test-data.js
 ```
 
-## Known limits and next steps
+## Deployment
+See [DEPLOY.md](DEPLOY.md) for the step-by-step guide. In short: a small VPS, `docker-compose.prod.yml`, and Caddy for automatic HTTPS. Only ports 80 and 443 are public; MongoDB, RabbitMQ and the services stay on a private network, and the admin password, JWT secret and database passwords must be set in `.env.prod`.
 
-- Payments are simulated. Real Stripe Connect or Razorpay Route is not connected.
-- KYC upload takes document names only. S3 upload is not built.
-- Payout settlement is a button, not a scheduled job.
-- The order and its event are two separate writes. A MongoDB replica set with a transaction would make this atomic.
-- No HTTPS, reverse proxy or CI/CD yet.
-- The frontend is plain JavaScript. A React and TypeScript version is planned.
-- Only one end-to-end test script exists, there are no unit tests yet.
+## Tech Stack
+
+Node.js 20, Express, MongoDB (Mongoose), RabbitMQ (`amqplib`), JWT, bcryptjs, Docker Compose, Vanilla JS + CSS SPA.

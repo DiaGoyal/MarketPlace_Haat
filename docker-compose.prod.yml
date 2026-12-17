@@ -1,0 +1,129 @@
+# Production stack: only Caddy is reachable from the internet (ports 80/443).
+# Start it with:  docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
+x-service: &service
+  restart: unless-stopped
+  networks: [backend]
+  depends_on:
+    mongo: { condition: service_healthy }
+    rabbitmq: { condition: service_healthy }
+
+x-broker: &broker
+  RABBIT_URL: amqp://${RABBIT_USER}:${RABBIT_PASS}@rabbitmq
+
+services:
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    networks: [backend]
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_USER}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASS}
+    volumes: [mongo_data:/data/db]
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  rabbitmq:
+    image: rabbitmq:3-management
+    restart: unless-stopped
+    networks: [backend]
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBIT_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBIT_PASS}
+    volumes: [rabbit_data:/var/lib/rabbitmq]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  auth:
+    <<: *service
+    build: ./services/auth
+    environment:
+      <<: *broker
+      SERVICE_NAME: auth
+      PORT: 4001
+      MONGO_URL: mongodb://${MONGO_USER}:${MONGO_PASS}@mongo:27017/auth_db?authSource=admin
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env.prod}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:?set ADMIN_EMAIL in .env.prod}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD in .env.prod}
+
+  catalogue:
+    <<: *service
+    build: ./services/catalogue
+    environment:
+      <<: *broker
+      SERVICE_NAME: catalogue
+      PORT: 4002
+      MONGO_URL: mongodb://${MONGO_USER}:${MONGO_PASS}@mongo:27017/catalogue_db?authSource=admin
+
+  orders:
+    <<: *service
+    build: ./services/orders
+    environment:
+      <<: *broker
+      SERVICE_NAME: orders
+      PORT: 4003
+      MONGO_URL: mongodb://${MONGO_USER}:${MONGO_PASS}@mongo:27017/orders_db?authSource=admin
+      CATALOGUE_URL: http://catalogue:4002
+
+  payments:
+    <<: *service
+    build: ./services/payments
+    environment:
+      <<: *broker
+      SERVICE_NAME: payments
+      PORT: 4004
+      MONGO_URL: mongodb://${MONGO_USER}:${MONGO_PASS}@mongo:27017/payments_db?authSource=admin
+
+  notifications:
+    <<: *service
+    build: ./services/notifications
+    environment:
+      <<: *broker
+      SERVICE_NAME: notifications
+      PORT: 4005
+      MONGO_URL: mongodb://${MONGO_USER}:${MONGO_PASS}@mongo:27017/notifications_db?authSource=admin
+
+  gateway:
+    build: ./gateway
+    restart: unless-stopped
+    networks: [backend, web]
+    environment:
+      SERVICE_NAME: gateway
+      PORT: 8080
+      JWT_SECRET: ${JWT_SECRET}
+      RABBIT_USER: ${RABBIT_USER}
+      RABBIT_PASS: ${RABBIT_PASS}
+    depends_on: [auth, catalogue, orders, payments, notifications]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    networks: [web]
+    ports: ["80:80", "443:443"]
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env.prod}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [gateway]
+
+networks:
+  backend:
+  web:
+
+volumes:
+  mongo_data:
+  rabbit_data:
+  caddy_data:
+  caddy_config:

@@ -6,13 +6,25 @@ const crypto = require('crypto');
 const path = require('path');
 
 const app = express();
-app.use(express.json());
+app.set('trust proxy', 1); // behind Caddy in production, so req.ip is the real visitor
+app.disable('x-powered-by');
+app.use((req, res, next) => {
+  res.set({
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'strict-origin-when-cross-origin',
+  });
+  next();
+});
+app.get('/healthz', (req, res) => res.json({ ok: true }));
+app.use(express.json({ limit: '100kb' }));
 
 const routes = [
   ['/api/auth', 'http://auth:4001'],
   ['/api/catalogue', 'http://catalogue:4002'],
   ['/api/vendors', 'http://catalogue:4002'],
   ['/api/admin/vendors', 'http://catalogue:4002'],
+  ['/api/admin/products', 'http://catalogue:4002'],
   ['/api/orders', 'http://orders:4003'],
   ['/api/payments', 'http://payments:4004'],
   ['/api/payouts', 'http://payments:4004'],
@@ -37,9 +49,13 @@ app.use('/api', (req, res, next) => {
 });
 
 // ---------- login check ----------
-const isPublic = (req) =>
-  (req.method === 'POST' && ['/api/auth/login', '/api/auth/register'].includes(req.originalUrl)) ||
-  (req.method === 'GET' && req.originalUrl.startsWith('/api/catalogue/') && !req.originalUrl.includes('my-products'));
+const isPublic = (req) => {
+  const pathOnly = req.originalUrl.split('?')[0];
+  return (
+    (req.method === 'POST' && ['/api/auth/login', '/api/auth/register'].includes(pathOnly)) ||
+    (req.method === 'GET' && pathOnly.startsWith('/api/catalogue/') && !pathOnly.includes('my-products'))
+  );
+};
 
 app.use('/api', (req, res, next) => {
   const header = req.headers.authorization || '';
@@ -58,7 +74,12 @@ app.use('/api', (req, res, next) => {
 function forward(target) {
   return async (req, res) => {
     // only these headers go through, so nobody can fake x-user-id from the browser
-    const headers = { 'content-type': 'application/json', 'x-correlation-id': req.cid };
+    const headers = {
+      'content-type': 'application/json',
+      'x-correlation-id': req.cid,
+      'x-forwarded-for': req.headers['x-forwarded-for'] || req.ip || '',
+      'x-client-ua': req.headers['user-agent'] || '',
+    };
     if (req.headers['idempotency-key']) headers['idempotency-key'] = req.headers['idempotency-key'];
     if (req.user) {
       headers['x-user-id'] = req.user.id;
@@ -71,6 +92,7 @@ function forward(target) {
         method: req.method,
         headers,
         body: hasBody ? JSON.stringify(req.body || {}) : undefined,
+        signal: AbortSignal.timeout(15000),
       });
       res.status(r.status).type('application/json').send(await r.text());
     } catch (e) {
@@ -100,7 +122,7 @@ app.get('/api/system/health', async (req, res) => {
   // how many events are waiting in each queue (grows while a service is down)
   try {
     const r = await fetch('http://rabbitmq:15672/api/queues', {
-      headers: { Authorization: 'Basic ' + Buffer.from('guest:guest').toString('base64') },
+      headers: { Authorization: 'Basic ' + Buffer.from(`${process.env.RABBIT_USER || 'guest'}:${process.env.RABBIT_PASS || 'guest'}`).toString('base64') },
       signal: AbortSignal.timeout(1500),
     });
     const queues = await r.json();
@@ -114,7 +136,12 @@ for (const [prefix, target] of routes) app.use(prefix, forward(target));
 app.use('/api', (req, res) => res.status(404).json({ error: 'No such endpoint' }));
 
 // ---------- the website ----------
-app.use(express.static(path.join(__dirname, '..', 'public')));
+app.use(express.static(path.join(__dirname, '..', 'public'), {
+  setHeaders(res, file) {
+    // photos never change under the same name, pages and scripts should always be fresh
+    res.set('Cache-Control', /\.(jpe?g|png|webp|svg)$/i.test(file) ? 'public, max-age=604800' : 'no-cache');
+  },
+}));
 
 // bad JSON from a client should be a clean 400, not an HTML error page
 app.use((err, req, res, next) => {

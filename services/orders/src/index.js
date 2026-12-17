@@ -39,6 +39,7 @@ const orderSchema = new mongoose.Schema(
 // same customer + same key can only ever create one order
 orderSchema.index({ customerId: 1, idempotencyKey: 1 }, { unique: true });
 const Order = mongoose.model('Order', orderSchema);
+Order.collection.createIndex({ 'subOrders.vendorId': 1, createdAt: -1 }).catch(() => {});
 
 const app = express();
 app.use(express.json());
